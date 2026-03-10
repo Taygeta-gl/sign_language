@@ -1,71 +1,58 @@
 import cv2
 import numpy as np
 import joblib
-from mediapipe.tasks.python.vision import HandLandmarker, HandLandmarkerOptions
-from mediapipe.tasks.python.core.base_options import BaseOptions
-from mediapipe.tasks.python.vision.core import Image
+import mediapipe as mp
+from mediapipe.tasks import python
+from mediapipe.tasks.python import vision
 
-mp_image = Image(image_format=Image.ImageFormat.SRGB, data=frame_rgb)
-result = landmarker.detect_for_video(mp_image, timestamp_ms=timestamp_ms)
+# Инициализация детектора
+base_options = python.BaseOptions(model_asset_path='hand_landmarker.task')
+options = vision.HandLandmarkerOptions(base_options=base_options, num_hands=2)
+landmarker = vision.HandLandmarker.create_from_options(options)
 
-# Initialize HandLandmarker
-options = HandLandmarkerOptions(
-    base_options=BaseOptions(model_asset_path="hand_landmarker.task"),
-    num_hands=2
-)
-landmarker = HandLandmarker.create_from_options(options)
-
-# Load trained model (or fallback dummy)
+# Загрузка модели
 try:
     model = joblib.load("sign_model.pkl")
 except:
     model = None
-    print("No trained model found. Using dummy recognizer.")
-
-class SignRecognizer:
-    def predict(self, landmarks):
-        if model:
-            return model.predict([landmarks])[0]
-        else:
-            return "Hello"
-
-sign_recognizer = SignRecognizer()
+    print("Warning: sign_model.pkl not found.")
 
 cap = cv2.VideoCapture(0)
-subtitle = ''
+subtitle = ""
 
-while True:
+while cap.isOpened():
     ret, frame = cap.read()
-    if not ret:
-        break
+    if not ret: break
 
-    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    timestamp_ms = int(cap.get(cv2.CAP_PROP_POS_MSEC))
-    result = landmarker.detect_for_video(frame_rgb, timestamp_ms=timestamp_ms)
+    # Обработка изображения
+    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+    result = landmarker.detect(mp_image)
 
     if result.hand_landmarks:
-        for hand in result.hand_landmarks:
-            landmarks = []
-            for lm in hand.landmarks:
-                landmarks.extend([lm.x, lm.y, lm.z])
-            landmarks = np.array(landmarks).flatten()
-            subtitle = sign_recognizer.predict(landmarks)
+        for hand_landmarks in result.hand_landmarks:
+            coords = []
+            for lm in hand_landmarks:
+                coords.extend([lm.x, lm.y, lm.z])
+            
+            if model:
+                prediction = model.predict([coords])
+                subtitle = str(prediction[0])
+            else:
+                subtitle = "Hand Detected"
 
-            # Draw skeleton
-            for connection in hand.connections:
-                start = connection.start
-                end = connection.end
-                x1, y1 = int(hand.landmarks[start].x * frame.shape[1]), int(hand.landmarks[start].y * frame.shape[0])
-                x2, y2 = int(hand.landmarks[end].x * frame.shape[1]), int(hand.landmarks[end].y * frame.shape[0])
-                cv2.line(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            # Рисуем точки
+            for lm in hand_landmarks:
+                ih, iw, _ = frame.shape
+                x, y = int(lm.x * iw), int(lm.y * ih)
+                cv2.circle(frame, (x, y), 5, (0, 255, 0), -1)
     else:
-        subtitle = ''
+        subtitle = ""
 
-    cv2.putText(frame, subtitle, (50, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-    cv2.imshow("Sign Language Recognition", frame)
+    cv2.putText(frame, subtitle, (50, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 0, 0), 2)
+    cv2.imshow("Recognition", frame)
 
-    if cv2.waitKey(1) & 0xFF == ord('q'):
-        break
+    if cv2.waitKey(1) & 0xFF == ord('q'): break
 
 cap.release()
 cv2.destroyAllWindows()
